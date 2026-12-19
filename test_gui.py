@@ -64,5 +64,6 @@ exit 0
     events = (home / "events").read_text()
     for unit in ["demo.service", "test.service"]:
         assert "stop " + unit in events and "start " + unit in events
-    window.destroy()
+    window.close_button.emit("clicked")
+    wait(lambda: not window.get_visible())
     print("OK")

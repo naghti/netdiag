@@ -6,3 +6,6 @@ button.off {background:#38252f;color:#ff969e;}
 button.off:hover {background:#50303d;}
 button:disabled {opacity:.5;}
 button.done {background:#5cdbb8;color:#14251e;}
+.header {padding:10px 14px 0;font-size:17px;font-weight:750;}
+button.close {padding:0;min-width:26px;min-height:26px;border-radius:50%;background:#30313c;color:#e5e4ef;}
+button.close:hover {background:#50303d;color:#ff969e;}

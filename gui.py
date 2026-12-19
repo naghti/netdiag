@@ -18,9 +18,23 @@ class Window(Gtk.ApplicationWindow):
         css = Gtk.CssProvider()
         css.load_from_path(str(ROOT / "style.css"))
         Gtk.StyleContext.add_provider_for_display(self.get_display(), css, 800)
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.set_child(layout)
+        header = Gtk.Box(spacing=9)
+        header.add_css_class("header")
+        logo = Gtk.Image.new_from_file(str(ROOT / "netdiag.svg"))
+        logo.set_pixel_size(24)
+        header.append(logo)
+        header.append(Gtk.Label(label="netdiag", hexpand=True, xalign=0))
+        self.close_button = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Закрыть")
+        self.close_button.add_css_class("close")
+        self.close_button.connect("clicked", lambda *_: self.close())
+        header.append(self.close_button)
+        layout.append(Gtk.WindowHandle(child=header))
+
         row = Gtk.Box(spacing=10, homogeneous=True)
         row.add_css_class("controls")
-        self.set_child(Gtk.WindowHandle(child=row))
+        layout.append(row)
         self.buttons = {}
         for key, title in ACTIONS.items():
             button = Gtk.Button(label=title)
@@ -43,6 +57,7 @@ class Window(Gtk.ApplicationWindow):
         if self.running:
             return
         self.running = True
+        self.close_button.set_sensitive(False)
         for button in self.buttons.values():
             button.set_sensitive(False)
         threading.Thread(target=self.worker, args=(mode,), daemon=True).start()
@@ -59,6 +74,7 @@ class Window(Gtk.ApplicationWindow):
 
     def finish(self, mode, rc, output):
         self.running = False
+        self.close_button.set_sensitive(True)
         for button in self.buttons.values():
             button.set_sensitive(True)
         if rc or mode == "plan":
