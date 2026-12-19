@@ -8,141 +8,74 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib, Gdk
 
 ROOT = Path(__file__).resolve().parent
-ACTIONS = {
-    "show": ("Обзор сети", "network-wired-symbolic"),
-    "full": ("Полная диагностика", "system-search-symbolic"),
-    "plan": ("План отключения", "view-list-symbolic"),
-    "off": ("Отключить", "system-shutdown-symbolic"),
-    "restore": ("Восстановить", "edit-undo-symbolic"),
-}
-
-
-def label(text, style):
-    widget = Gtk.Label(label=text, xalign=0)
-    widget.add_css_class(style)
-    return widget
+ACTIONS = {"off": "Отключить", "restore": "Восстановить"}
 
 
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="netdiag", default_width=900, default_height=580)
-        self.set_icon_name("io.github.naghti.netdiag")
+        super().__init__(application=app, title="netdiag", decorated=False, resizable=False)
+        self.running = False
         css = Gtk.CssProvider()
         css.load_from_path(str(ROOT / "style.css"))
         Gtk.StyleContext.add_provider_for_display(self.get_display(), css, 800)
-        bar = Gtk.HeaderBar()
-        bar.set_title_widget(Gtk.Label())
-        logo = Gtk.Image.new_from_file(str(ROOT / "netdiag.svg"))
-        logo.set_pixel_size(30)
-        logo.set_margin_start(10)
-        logo.set_margin_end(6)
-        bar.pack_start(logo)
-        bar.pack_start(label("netdiag", "brand"))
-        self.set_titlebar(bar)
-        body = Gtk.Box()
-        self.set_child(body)
-        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        side.add_css_class("sidebar")
-        body.append(side)
+        row = Gtk.Box(spacing=10, homogeneous=True)
+        row.add_css_class("controls")
+        self.set_child(Gtk.WindowHandle(child=row))
         self.buttons = {}
-        for key, (title, icon) in ACTIONS.items():
-            if key in ("show", "off"):
-                side.append(label("ДИАГНОСТИКА" if key == "show" else "УПРАВЛЕНИЕ", "section"))
-            row = Gtk.Box(spacing=12)
-            row.append(Gtk.Image.new_from_icon_name(icon))
-            row.append(Gtk.Label(label=title))
-            button = Gtk.Button(child=row)
-            button.add_css_class("nav")
-            if key == "off":
-                button.add_css_class("danger")
-            button.connect("clicked", lambda _, k=key: self.start(k, preview=k == "off"))
-            side.append(button)
+        for key, title in ACTIONS.items():
+            button = Gtk.Button(label=title)
+            button.add_css_class(key)
+            button.connect("clicked", lambda _, k=key: self.start("plan" if k == "off" else k))
+            row.append(button)
             self.buttons[key] = button
-        side.append(Gtk.Box(vexpand=True))
-        self.status = label("", "status")
-        side.append(self.status)
-        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, hexpand=True)
-        panel.add_css_class("main")
-        body.append(panel)
-        self.heading = label("", "title")
-        self.command = label("", "command")
-        panel.append(self.heading)
-        panel.append(self.command)
-        self.scroll = Gtk.ScrolledWindow(vexpand=True, min_content_width=340, min_content_height=180)
-        self.scroll.add_css_class("console")
-        self.view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
-                                 pixels_below_lines=4, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        self.buf = self.view.get_buffer()
-        self.scroll.set_child(self.view)
-        panel.append(self.scroll)
-        footer = Gtk.Box(spacing=8)
-        self.copy = Gtk.Button(label="Копировать")
-        self.copy.connect("clicked", self.copy_text)
-        footer.append(self.copy)
-        footer.append(Gtk.Box(hexpand=True))
-        self.clear = Gtk.Button(label="Очистить")
-        self.clear.connect("clicked", lambda *_: self.buf.set_text(""))
-        footer.append(self.clear)
-        panel.append(footer)
-        self.running = False
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self.key_pressed)
+        self.add_controller(keys)
         self.connect("close-request", lambda *_: self.running)
-        self.start("show")
 
-    def copy_text(self, *_):
-        self.get_clipboard().set(self.buf.get_text(*self.buf.get_bounds(), False))
-        self.copy.set_label("Скопировано")
-        GLib.timeout_add(1600, lambda: self.copy.set_label("Копировать"))
+    def key_pressed(self, controller, key, code, mods):
+        if key == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
 
-    def start(self, key, preview=False):
+    def start(self, mode):
         if self.running:
             return
         self.running = True
-        mode = "plan" if preview else key
-        self.heading.set_text(ACTIONS[mode][0])
-        self.command.set_text("$ netdiag" + ("" if mode == "show" else " " + mode))
-        self.buf.set_text("")
-        self.status.set_css_classes(["status", "busy"])
-        self.status.set_text("●  Выполняется…")
-        self.clear.set_sensitive(False)
-        for k, button in self.buttons.items():
+        for button in self.buttons.values():
             button.set_sensitive(False)
-            button.remove_css_class("selected")
-            if k == mode:
-                button.add_css_class("selected")
-        threading.Thread(target=self.worker, args=(mode, preview), daemon=True).start()
+        threading.Thread(target=self.worker, args=(mode,), daemon=True).start()
 
-    def worker(self, mode, preview):
+    def worker(self, mode):
         try:
-            proc = subprocess.Popen([str(ROOT / "netdiag"), mode], stdout=subprocess.PIPE,
+            result = subprocess.run([str(ROOT / "netdiag"), mode], stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, errors="replace",
-                                    env=dict(os.environ, NETDIAG_GUI="1", PYTHONUNBUFFERED="1"))
-            with proc.stdout:
-                for data in proc.stdout:
-                    GLib.idle_add(self.append, data)
-            rc = proc.wait()
+                                    env=dict(os.environ, NETDIAG_GUI="1"))
+            rc, output = result.returncode, result.stdout.strip()
         except OSError as exc:
-            GLib.idle_add(self.append, str(exc))
-            rc = 1
-        GLib.idle_add(self.finish, rc, preview)
+            rc, output = 1, str(exc)
+        GLib.idle_add(self.finish, mode, rc, output)
 
-    def append(self, text):
-        self.buf.insert(self.buf.get_end_iter(), text)
-
-    def finish(self, rc, preview):
+    def finish(self, mode, rc, output):
         self.running = False
-        self.status.set_css_classes(["status", "error"] if rc else ["status"])
-        self.status.set_text("●  Ошибка" if rc else "●  Готово")
-        for button in [*self.buttons.values(), self.clear]:
+        for button in self.buttons.values():
             button.set_sensitive(True)
-        if preview and not rc:
-            dialog = Gtk.MessageDialog(transient_for=self, modal=True, text="Отключить сетевые службы?",
-                                       secondary_text=self.buf.get_text(*self.buf.get_bounds(), False)
-                                       + "\nСвязь с приложениями может прерваться. VPN придётся подключить вручную.")
-            dialog.add_button("Отмена", Gtk.ResponseType.CANCEL)
-            dialog.add_button("Отключить", Gtk.ResponseType.OK).add_css_class("danger")
+        if rc or mode == "plan":
+            dialog = Gtk.MessageDialog(transient_for=self, modal=True,
+                                       text="Ошибка" if rc else "Отключить сетевые службы?",
+                                       secondary_text=output if rc else output +
+                                       "\nСвязь может прерваться. VPN подключается вручную.")
+            dialog.add_button("Закрыть" if rc else "Отмена", Gtk.ResponseType.CANCEL)
+            if not rc:
+                dialog.add_button("Отключить", Gtk.ResponseType.OK).add_css_class("off")
             dialog.set_default_response(Gtk.ResponseType.CANCEL)
             dialog.connect("response", self.confirm)
             dialog.present()
+        else:
+            button = self.buttons[mode]
+            button.add_css_class("done")
+            GLib.timeout_add(1300, lambda: button.remove_css_class("done"))
 
     def confirm(self, dialog, response):
         dialog.destroy()
