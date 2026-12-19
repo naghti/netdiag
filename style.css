@@ -1,0 +1,20 @@
+window {background:#15161e;color:#f2f1fa;font:15px "Inter","Ubuntu Sans",sans-serif;}
+headerbar {background:#191a23;color:#f2f1fa;box-shadow:none;border:0;}
+.sidebar {background:#191a23;border-right:1px solid #30313e;padding:10px 12px 20px;}
+.brand {font-size:23px;font-weight:800;}
+.section {color:#9899b0;font-size:12px;font-weight:700;letter-spacing:1.2px;margin:20px 12px 8px;}
+button {background:#252633;color:#e5e4ef;border:0;box-shadow:none;text-shadow:none;border-radius:10px;padding:8px 13px;font-weight:600;}
+button.nav {background:transparent;color:#b4b6c8;padding:14px;}
+button:hover, button.nav:hover {background:#333442;}
+button.danger {color:#ff858e;}
+button.selected {background:#2b283f;color:#c2abff;}
+button:disabled {opacity:.55;}
+.main {padding:22px;}
+.title {font-size:25px;font-weight:750;}
+.command {color:#b9a2ff;font:14px monospace;}
+.console {background:#1c1e28;border:1px solid #30313e;border-radius:15px;padding:14px;}
+textview, textview text {color:#d9d9e8;background:transparent;font:14px monospace;}
+textview text selection {background:#594986;color:white;}
+.status {color:#5cdbb8;margin:12px;}
+.error {color:#ff858e;}
+.busy {color:#b9a2ff;}

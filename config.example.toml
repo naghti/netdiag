@@ -1,0 +1,10 @@
+# Имена служб systemd в порядке остановки
+system = []
+user = []
+# Одноразовые задания не нужно запускать при восстановлении
+oneshot = []
+# Необязательные адаптеры VPN
+status_cli = ""
+disconnected = ""
+socket_cli = ""
+socket_path = ""

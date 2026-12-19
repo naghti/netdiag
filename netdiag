@@ -1,0 +1,141 @@
+#!/usr/bin/python3
+import fcntl
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import tomllib
+
+ROOT = Path(__file__).resolve().parent
+CONFIG = Path.home() / ".config/netdiag/config.toml"
+STATE = Path(os.getenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "netdiag.paused"
+SUDO = ["sudo"]
+if os.getenv("NETDIAG_GUI"):
+    os.environ["SUDO_ASKPASS"] = str(ROOT / "askpass")
+    SUDO.append("-A")
+os.environ["SYSTEMD_PAGER"] = "cat"
+
+
+def report(full):
+    commands = ["ip -br addr", "ip rule", "ip route show table all",
+                "nmcli connection show --active", "resolvectl status",
+                "gsettings get org.gnome.system.proxy mode"]
+    failed = False
+    for cmd in commands:
+        print(f"\n▸ {cmd}", flush=True)
+        if cmd == "ip -br addr":
+            for row in sp.check_output(cmd.split(), text=True).splitlines():
+                print("  ".join(row.split()))
+        else:
+            failed |= sp.call(cmd.split()) != 0
+    print("\nПеременные прокси", *(k for k in os.environ if k.lower().endswith("_proxy")))
+    print("\nСетевые службы")
+    for flags in [[], ["--user"]]:
+        lines = sp.check_output(["systemctl", *flags, "list-units", "--no-pager",
+                                 "--plain", "--no-legend"], text=True)
+        for line in lines.splitlines():
+            if line.strip() and re.search("vpn|proxy|zapret|dns|resolved|networkmanager|wireguard|sing-box|xray|firewall|nftables|ufw", line.split()[0], re.I):
+                print(" ".join(line.split()))
+    print("\nПроцессы и сокеты", flush=True)
+    sp.call(["ps", "-C", "adguardvpn-cli,openvpn,wireguard-go,sing-box,xray", "-o", "pid,etime,comm"])
+    if full:
+        sp.check_call(SUDO + ["-v"])
+        for cmd in ["ss -atunp", "nft list ruleset", "lsns -t net -o NS,NPROCS,PID,USER"]:
+            sp.check_call(SUDO + cmd.split())
+    else:
+        failed |= sp.call(["ss", "-lntup"]) != 0
+    if failed:
+        sys.exit("Часть данных недоступна")
+
+
+def manage(mode):
+    cfg = tomllib.loads(CONFIG.read_text())
+    system, user = cfg["system"], cfg["user"]
+    units = system + user
+    if len(set(units)) != len(units) or any(
+        not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@:\\-]*\.(service|timer)", u)
+        for u in units
+    ):
+        sys.exit("Проверь имена служб в config.toml")
+    lock = open(str(STATE) + ".lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def control(u, action):
+        cmd = ["systemctl", "--user"] if u in user else SUDO + ["systemctl"]
+        print(action, u, flush=True)
+        return sp.call(cmd + [action, u]) == 0
+
+    if mode == "restore":
+        if not STATE.exists():
+            print("Нет сохранённого списка.")
+            return
+        pending = STATE.read_text().splitlines()
+        for u in reversed(pending.copy()):
+            if u in units and control(u, "start"):
+                pending.remove(u)
+        if pending:
+            sys.exit("Не удалось восстановить " + ", ".join(pending) + ". Повтори netdiag restore.")
+        STATE.unlink()
+        print("Службы восстановлены. VPN подключается отдельно.")
+        return
+
+    active = []
+    for u in units:
+        flags = ["--user"] if u in user else []
+        code = sp.call(["systemctl", *flags, "is-active", "--quiet", u])
+        if code == 0:
+            active.append(u)
+        elif code not in (3, 4):
+            sys.exit("Не удалось проверить " + u)
+    vpns = []
+    if cfg.get("status_cli"):
+        cli = os.path.expanduser(cfg["status_cli"])
+        status = sp.check_output([cli, "status"], text=True, timeout=8).strip()
+        print(status)
+        if status != cfg["disconnected"]:
+            vpns.append(cli)
+    if cfg.get("socket_cli"):
+        if os.path.expanduser(cfg["socket_path"]) in sp.check_output(["ss", "-xlH"], text=True).split():
+            vpns.append(os.path.expanduser(cfg["socket_cli"]))
+    print("К отключению", *active, *(Path(v).name for v in vpns), sep="\n")
+    print("Очистка DNS-кеша", flush=True)
+    if mode == "plan":
+        return
+    if STATE.exists():
+        sys.exit("Сначала выполни netdiag restore")
+    if any(u in system for u in active):
+        sp.check_call(SUDO + ["-v"])
+    with STATE.open("x") as f:
+        for u in active:
+            if u not in cfg.get("oneshot", []):
+                print(u, file=f)
+    failed = []
+    for cli in vpns:
+        if sp.call(["timeout", "25", cli, "disconnect"]):
+            failed.append(Path(cli).name)
+    for u in active:
+        if not control(u, "stop"):
+            failed.append(u)
+    if sp.call(["resolvectl", "flush-caches"]):
+        failed.append("DNS-кеш")
+    if failed:
+        sys.exit("Ошибки при отключении " + ", ".join(failed))
+    print("Готово. Для возврата служб выполни netdiag restore.")
+
+
+if __name__ == "__main__":
+    if not os.getuid():
+        sys.exit("Запусти netdiag без sudo")
+    mode = sys.argv[1:] or ["show"]
+    try:
+        if mode == ["gui"]:
+            os.execv(sys.executable, [sys.executable, str(ROOT / "gui.py")])
+        elif mode in (["show"], ["full"]):
+            report(mode == ["full"])
+        elif mode in (["plan"], ["off"], ["restore"]):
+            manage(mode[0])
+        else:
+            sys.exit("netdiag [gui|show|full|plan|off|restore]")
+    except (OSError, sp.SubprocessError, ValueError, KeyError) as error:
+        sys.exit(str(error))
